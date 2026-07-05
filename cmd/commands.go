@@ -1731,16 +1731,14 @@ func (h *CommandHandler) handleGET(args []string) *CommandResult {
 		if h.currentServerPath == "" {
 			return &CommandResult{Error: fmt.Errorf("usage: get <targetIP> <toolName>\n       or connect to a server first and use: get <toolName>")}
 		}
-		// Extract current server IP from path (last component)
-		parts := strings.Split(h.currentServerPath, ".")
-		// Handle paths like "server1" or "server1.localNetwork.server2"
-		for i := len(parts) - 1; i >= 0; i-- {
-			if parts[i] != "localNetwork" {
-				targetIP = parts[i]
-				break
-			}
-		}
-		if targetIP == "" {
+		// Extract current server identifier from path.
+		// Paths use ".localNetwork." as delimiter between nested servers, so we
+		// split on that token to preserve dotted hostnames and numeric IPs intact
+		// (e.g. "home.pc" or "1.2.3.4" must not be split further).
+		if strings.Contains(h.currentServerPath, ".localNetwork.") {
+			parts := strings.Split(h.currentServerPath, ".localNetwork.")
+			targetIP = parts[len(parts)-1]
+		} else {
 			targetIP = h.currentServerPath
 		}
 		toolName = args[0]
@@ -1778,6 +1776,26 @@ func (h *CommandHandler) handleGET(args []string) *CommandResult {
 				return &CommandResult{Error: fmt.Errorf("connect to %s first to download tools (no password needed)", targetIP)}
 			}
 			return &CommandResult{Error: fmt.Errorf("access required to download tools from %s", targetIP)}
+		}
+	}
+
+	// Pre-validate server and tool availability before starting the progress bar.
+	// This prevents a misleading "Downloading..." animation when the request is
+	// already known to be invalid (fixes: progress bar rendered on failed get).
+	if h.serverService != nil {
+		preServer, preErr := h.serverService.GetServerByIP(targetIP)
+		if preErr != nil {
+			return &CommandResult{Error: fmt.Errorf("server not found: %s", targetIP)}
+		}
+		toolOnServer := false
+		for _, t := range preServer.Tools {
+			if t == toolName {
+				toolOnServer = true
+				break
+			}
+		}
+		if !toolOnServer {
+			return &CommandResult{Error: fmt.Errorf("tool %s is not available on %s\nuse 'ls' on the server to see available tools", toolName, targetIP)}
 		}
 	}
 
